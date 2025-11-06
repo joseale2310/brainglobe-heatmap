@@ -93,13 +93,52 @@ def find_annotation_position_inside_polygon(
     return label_position.x, label_position.y
 
 
+def _validate_hemisphere_arg(
+    hemisphere: Union[str, Dict[str, str]],
+    values: Dict[str, float],
+) -> None:
+    """
+    Validate hemisphere argument. If str, must be in {"both","left","right"}.
+    If dict, keys must exactly match values.keys(), and values in allowed set.
+    """
+    allowed = {"both", "left", "right"}
+
+    if isinstance(hemisphere, str):
+        if hemisphere not in allowed:
+            raise ValueError(f'`hemisphere` must be one of {allowed} when a string.')
+        return
+
+    if isinstance(hemisphere, dict):
+        if set(hemisphere.keys()) != set(values.keys()):
+            missing = set(values.keys()) - set(hemisphere.keys())
+            extra = set(hemisphere.keys()) - set(values.keys())
+            msgs = []
+            if missing:
+                msgs.append(f"missing keys: {sorted(missing)}")
+            if extra:
+                msgs.append(f"unknown keys: {sorted(extra)}")
+            raise ValueError(
+                "When `hemisphere` is a dict, it must have the SAME keys as `values`: "
+                + "; ".join(msgs)
+            )
+        bad = {k: v for k, v in hemisphere.items() if v not in allowed}
+        if bad:
+            raise ValueError(
+                "All dict values in `hemisphere` must be one of {'both','left','right'}. "
+                f"Invalid entries: {bad}"
+            )
+        return
+
+    raise TypeError("`hemisphere` must be a str or dict[str, {'both','left','right'}].")
+
+
 class Heatmap:
     def __init__(
         self,
         values: Dict,
         position: Union[list, tuple, np.ndarray, float],
         orientation: Union[str, tuple] = "frontal",
-        hemisphere: str = "both",
+        hemisphere: Union[str, Dict[str, str]] = "both",
         title: Optional[str] = None,
         cmap: str = "Reds",
         vmin: Optional[float] = None,
@@ -131,8 +170,10 @@ class Heatmap:
             Orientation of the plane in the atlas. Either, "frontal",
             "sagittal", "horizontal" or a tuple with the normal vector.
             Default is "frontal".
-        hemisphere : str, optional
-            Hemisphere to display the heatmap. Default is "both".
+        hemisphere : str, dict, optional
+            Either a single hemisphere string ("both", "left", "right") applied
+            to all regions, OR a dict whose keys match `values.keys()` exactly,
+            mapping each region to "both"/"left"/"right".
         title : str, optional
             Title of the heatmap. Default is None.
         cmap : str, optional
@@ -195,8 +236,16 @@ class Heatmap:
         # prep colors range
         self.prepare_colors(values, cmap, vmin, vmax)
 
-        # add regions to the brainrender scene
-        self.scene.add_brain_region(*self.values.keys(), hemisphere=hemisphere)
+        # validate hemisphere and add regions to the scene
+        _validate_hemisphere_arg(hemisphere, self.values)
+
+        if isinstance(hemisphere, str):
+            # single setting for all regions (backwards compatible)
+            self.scene.add_brain_region(*self.values.keys(), hemisphere=hemisphere)
+        else:
+            # per-region setting; keys match self.values exactly
+            for region in self.values.keys():
+                self.scene.add_brain_region(region, hemisphere=hemisphere[region])
 
         self.regions_meshes = [
             r
